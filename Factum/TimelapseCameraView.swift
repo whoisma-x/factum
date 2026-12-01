@@ -10,7 +10,7 @@ import SwiftUI
 import SwiftData
 import AVFoundation
 import ActivityKit
-import CallKit
+
 import UserNotifications
 
 // MARK: - Camera Phase
@@ -82,9 +82,9 @@ struct TimelapseCameraView: View {
     // App-leave counter
     @State private var appLeaveCount: Int = 0
     @State private var totalOffTaskSeconds: Int = 0
-    @State private var wasPhoneCall = false
+    @State private var wasCaptureInterrupted = false
     @State private var lastResignDate: Date?
-    private let callObserver = CXCallObserver()
+
     
     // Live Activity for Dynamic Island timer
     @State private var studyActivity: Activity<StudySessionAttributes>?
@@ -313,8 +313,8 @@ struct TimelapseCameraView: View {
     
     private func handleResignActive() {
         if phase == .recording || phase == .timerRunning {
-            // Check if this resign is from a phone call (don't count as leaving)
-            wasPhoneCall = callObserver.calls.contains { !$0.hasEnded }
+            // Exempt interruptions reported by the camera during a recording.
+            wasCaptureInterrupted = captureManager.captureSession.isInterrupted
             lastResignDate = Date()
             
             if lockMode {
@@ -339,7 +339,7 @@ struct TimelapseCameraView: View {
                 // Show timer on Dynamic Island while the session continues in background
                 startLiveActivity()
                 // Send a notification reminding the user to come back
-                if !wasPhoneCall {
+                if !wasCaptureInterrupted {
                     sendStudyReminder()
                 }
             }
@@ -362,11 +362,11 @@ struct TimelapseCameraView: View {
         if phase == .recording || phase == .timerRunning {
             // Only count as a leave if gone for >= 4 seconds and not a phone call
             let awaySeconds = lastResignDate.map { Date().timeIntervalSince($0) } ?? 0
-            if !wasPhoneCall && awaySeconds >= 4 {
+            if !wasCaptureInterrupted && awaySeconds >= 4 {
                 appLeaveCount += 1
                 totalOffTaskSeconds += Int(awaySeconds)
             }
-            wasPhoneCall = false
+            wasCaptureInterrupted = false
             lastResignDate = nil
             captureManager.handleEnterForeground()
             endLiveActivity()

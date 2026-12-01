@@ -1,43 +1,9 @@
 import SwiftUI
-
-struct SettingsView: View {
-    var body: some View {
-        NavigationView {
-            List {
-                Section(header: Text("Support")) {
-                    NavigationLink {
-                        AboutView()
-                    } label: {
-                        settingsRow(icon: "info.circle", title: "About")
-                    }
-                    NavigationLink {
-                        PrivacyView()
-                    } label: {
-                        settingsRow(icon: "lock.shield", title: "Privacy")
-                    }
-                    NavigationLink {
-                        SupportView()
-                    } label: {
-                        settingsRow(icon: "questionmark.circle", title: "Support")
-                    }
-                    NavigationLink {
-                        AccountDeletionView()
-                    } label: {
-                        settingsRow(icon: "trash.fill", title: "Delete Account")
-                    }
-                    .listRowBackground(PigeonTheme.cardBackground)
-                }
-                // Other sections...
-            }
-            .navigationTitle("Settings")
-        }
-    }
-}
-
-import SafariServices
+import SwiftData
 
 struct AccountDeletionView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @State private var isSubmitting = false
     @State private var showConfirm = false
     @State private var errorMessage: String? = nil
@@ -81,20 +47,6 @@ struct AccountDeletionView: View {
                 }
                 .disabled(isSubmitting)
 
-                Text("Alternatively, you can complete account deletion on the web.")
-                    .font(PigeonTheme.captionFont)
-                    .foregroundStyle(PigeonTheme.secondaryText)
-
-                Link(destination: URL(string: "https://pigeonstudy.ing/delete")!) {
-                    Text("Open Account Deletion Page")
-                        .font(PigeonTheme.subheadlineFont)
-                        .foregroundStyle(PigeonTheme.accentText)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(PigeonTheme.accent)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                }
-
                 if let errorMessage {
                     Text(errorMessage)
                         .font(PigeonTheme.captionFont)
@@ -125,7 +77,18 @@ struct AccountDeletionView: View {
         isSubmitting = true
         defer { isSubmitting = false }
         do {
-            try await SupabaseService.shared.requestAccountDeletion()
+            let uid = AuthService.shared.currentUserID
+            try await AuthService.shared.deleteAccount()
+            let sessions = try modelContext.fetch(FetchDescriptor<StudyTimelapse>(predicate: #Predicate { $0.authorID == uid }))
+            for session in sessions {
+                if let url = session.videoURL, url.isFileURL {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                modelContext.delete(session)
+            }
+            try modelContext.delete(model: StudyTask.self, where: #Predicate { $0.owner == uid })
+            try modelContext.delete(model: UserProfile.self, where: #Predicate { $0.firebaseUID == uid })
+            try modelContext.save()
             // Show a simple acknowledgement and pop back
             Haptics.success()
             dismiss()

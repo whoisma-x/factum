@@ -50,6 +50,7 @@ struct PigeonApp: App {
             UserProfile.self,
             StudyTimelapse.self,
             StudyGroup.self,
+            StudyTask.self,
             StudySubject.self,
             FantasyLeague.self,
             FantasyTeam.self,
@@ -333,6 +334,7 @@ struct PigeonApp: App {
                 try context.delete(model: UserProfile.self)
                 try context.delete(model: StudyTimelapse.self)
                 try context.delete(model: StudyGroup.self)
+                try context.delete(model: StudyTask.self)
                 try context.delete(model: StudySubject.self)
                 try context.delete(model: FantasyLeague.self)
                 try context.delete(model: FantasyTeam.self)

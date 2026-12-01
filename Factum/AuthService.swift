@@ -53,26 +53,18 @@ final class AuthService {
     
     // MARK: - Sign in with Apple
 
-    @MainActor
-    func signInWithApple() async throws {
-        // Prepare a secure nonce to include in the request and later pass to Supabase
-        let rawNonce = Self.randomNonceString()
-        let hashedNonce = Self.sha256(rawNonce)
-
-        let provider = ASAuthorizationAppleIDProvider()
-        let request = provider.createRequest()
+    func prepareAppleLogin(_ request: ASAuthorizationAppleIDRequest) -> String {
+        let nonce = Self.randomNonceString()
         request.requestedScopes = [.fullName, .email]
-        request.nonce = hashedNonce
+        request.nonce = Self.sha256(nonce)
+        return nonce
+    }
 
-        let controller = ASAuthorizationController(authorizationRequests: [request])
-        let coordinator = AppleSignInCoordinator()
-        controller.delegate = coordinator
-        controller.presentationContextProvider = coordinator
-
-        try await coordinator.perform(controller: controller)
-
-        guard let credential = coordinator.credential,
-              let idTokenData = credential.identityToken,
+    func signInWithApple(_ authorization: ASAuthorization, nonce rawNonce: String) async throws {
+        guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else {
+            throw AuthError.missingIDToken
+        }
+        guard let idTokenData = credential.identityToken,
               let idToken = String(data: idTokenData, encoding: .utf8) else {
             throw AuthError.missingIDToken
         }
@@ -94,6 +86,41 @@ final class AuthService {
             // Best-effort: store into user metadata so it syncs across devices
             try? await supabase.auth.update(user: .init(data: ["full_name": .string(name)]))
         }
+    }
+
+    private func appleCredential(nonce: String?) async throws -> ASAuthorizationAppleIDCredential {
+        let provider = ASAuthorizationAppleIDProvider()
+        let request = provider.createRequest()
+        request.requestedScopes = [.fullName, .email]
+        request.nonce = nonce
+
+        let controller = ASAuthorizationController(authorizationRequests: [request])
+        let coordinator = AppleSignInCoordinator()
+        controller.delegate = coordinator
+        controller.presentationContextProvider = coordinator
+
+        try await coordinator.perform(controller: controller)
+
+        guard let credential = coordinator.credential else { throw AuthError.missingIDToken }
+        return credential
+    }
+
+    func deleteAccount() async throws {
+        var payload = [String: String]()
+        if currentUser?.identities?.contains(where: { $0.provider == "apple" }) == true {
+            let credential = try await appleCredential(nonce: nil)
+            guard let data = credential.authorizationCode, let code = String(data: data, encoding: .utf8) else {
+                throw AuthError.missingIDToken
+            }
+            payload["appleCode"] = code
+        }
+        try await supabase.functions.invoke("delete-account", options: .init(body: payload))
+        UserDefaults.standard.set(true, forKey: "showAccountDeletedConfirmation")
+        try? await supabase.auth.signOut(scope: .local)
+        GIDSignIn.sharedInstance.signOut()
+        GooglePhotosService.shared.isBackupEnabled = false
+        currentUser = nil
+        isSignedIn = false
     }
 
     // MARK: - Apple Sign-In helpers
@@ -239,7 +266,7 @@ final class AuthService {
             case .noRootViewController:
                 return "Cannot find root view controller for sign-in."
             case .missingIDToken:
-                return "Google Sign-In did not return an ID token."
+                return "The login service did not return an ID token."
             }
         }
     }

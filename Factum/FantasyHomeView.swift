@@ -72,6 +72,10 @@ struct FantasyHomeView: View {
                     studyStatsRow
                         .staggeredAppear(index: 1, appeared: appeared)
 
+                    if !uid.isEmpty {
+                        StudyTasksCard(owner: uid, sessions: localTimelapses, subjects: subjects).id(uid)
+                    }
+
                     // Study Quotas progress card
                     if let user = currentUser, !user.studyQuotas.isEmpty {
                         quotaCard(user: user)

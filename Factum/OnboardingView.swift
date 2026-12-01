@@ -8,6 +8,7 @@
 import SwiftUI
 import SwiftData
 import Auth
+import AuthenticationServices
 import GoogleSignIn
 
 struct OnboardingView: View {
@@ -15,6 +16,7 @@ struct OnboardingView: View {
     @State private var currentPage = 0
     @State private var isAnimating = false
     @State private var isSigningIn = false
+    @AppStorage("showAccountDeletedConfirmation") private var showDeletedConfirmation = false
     @State private var signInError: String?
     @State private var isSignUpMode = false
     @State private var email = ""
@@ -38,6 +40,7 @@ struct OnboardingView: View {
     var body: some View {
         ZStack {
             PigeonTheme.background.ignoresSafeArea()
+                .onTapGesture { focusedField = nil }
             
             VStack(spacing: 0) {
                 // Pages
@@ -85,10 +88,10 @@ struct OnboardingView: View {
                 .allowsHitTesting(currentPage < 4)
             }
         }
-        .ignoresSafeArea(.keyboard)
-        .onTapGesture {
-            focusedField = nil
+        .alert("Your account has been deleted", isPresented: $showDeletedConfirmation) {
+            Button("OK") { showDeletedConfirmation = false }
         }
+        .ignoresSafeArea(.keyboard)
         .onOpenURL { url in
             GIDSignIn.sharedInstance.handle(url)
         }
@@ -508,6 +511,12 @@ struct OnboardingView: View {
                 }
                 .padding(.horizontal, 24)
                 
+                SignInWithAppleButtonView(isSignUp: isSignUpMode) {
+                    createLocalUserIfNeeded()
+                    if isSignUpMode { showGoogleProfileSetup = true }
+                }
+                .padding(.horizontal, 24)
+
                 // Google button
                 Button {
                     Haptics.medium()
@@ -1185,4 +1194,39 @@ struct GoogleProfileSetupView: View {
 #Preview {
     OnboardingView { }
         .modelContainer(for: [UserProfile.self, StudyTimelapse.self, StudySubject.self], inMemory: true)
+}
+
+struct SignInWithAppleButtonView: View {
+    let isSignUp: Bool
+    var onSuccess: () -> Void = {}
+    @State private var nonce: String?
+    @State private var busy = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack {
+            SignInWithAppleButton(isSignUp ? .signUp : .signIn) { request in
+                errorMessage = nil
+                nonce = AuthService.shared.prepareAppleLogin(request)
+            } onCompletion: { result in
+                guard let nonce else { return }
+                self.nonce = nil
+                busy = true
+                Task {
+                    defer { busy = false }
+                    do {
+                        try await AuthService.shared.signInWithApple(result.get(), nonce: nonce)
+                        onSuccess()
+                    } catch let error as ASAuthorizationError where error.code == .canceled {
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+            }
+            .frame(height: 48)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .disabled(busy)
+            if let errorMessage { Text(errorMessage).font(.caption) }
+        }
+    }
 }
